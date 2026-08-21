@@ -7,63 +7,75 @@ repositories {
 	maven {
 		url = 'https://repo.runelite.net'
 		content {
-			includeGroupByRegex("net\\.runelite.*")
+			includeGroupByRegex('net\\.runelite.*')
 		}
 	}
 	mavenCentral()
 }
 
 def runeLiteVersion = 'latest.release'
-def pluginMainClass = 'com.example.ExamplePluginTest'
 
 dependencies {
-	compileOnly group: 'net.runelite', name:'client', version: runeLiteVersion
+	// compileOnly: the client is provided by RuneLite at runtime and is never packaged into the
+	// plugin jar, so nothing here ends up shipping with the plugin.
+	compileOnly "net.runelite:client:$runeLiteVersion"
 
 	compileOnly 'org.projectlombok:lombok:1.18.30'
 	annotationProcessor 'org.projectlombok:lombok:1.18.30'
 
-	testImplementation 'junit:junit:4.12'
-	testImplementation group: 'net.runelite', name:'client', version: runeLiteVersion
-	testImplementation group: 'net.runelite', name:'jshell', version: runeLiteVersion
+	// 4.13.2 rather than the template's 4.12: 4.13.1 fixed CVE-2020-15250 (TemporaryFolder created
+	// world-readable directories on shared Unix machines).
+	testImplementation 'junit:junit:4.13.2'
+	testImplementation "net.runelite:client:$runeLiteVersion"
+	testImplementation "net.runelite:jshell:$runeLiteVersion"
 }
 
-group = 'com.example'
+group = 'com.wildernessbosshelper'
+version = '1.0.0'
 
 tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'
+	// The plugin hub builds every plugin against Java 11.
 	options.release.set(11)
 }
 
-tasks.register('run', JavaExec) {
-	classpath = sourceSets.test.runtimeClasspath
-	mainClass = pluginMainClass
-
-	jvmArgs "-ea"
-	args "--developer-mode", "--debug"
+tasks.named('test') {
+	useJUnit()
 }
 
-tasks.register('shadowJar', Jar) {
-	dependsOn configurations.testRuntimeClasspath
-	manifest {
-		attributes('Main-Class': pluginMainClass, 'Multi-Release': true)
-	}
+tasks.register('run', JavaExec) {
+	group = 'application'
+	description = 'Starts RuneLite with this plugin side-loaded'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.wildernessbosshelper.WildernessBossHelperPluginTest'
+	args = ['--developer-mode', '--debug']
+}
 
-	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-	from sourceSets.main.output
-	from sourceSets.test.output
-	from {
-		configurations.testRuntimeClasspath.collect { file ->
-			file.isDirectory() ? file : zipTree(file)
+// Where the RuneLite client looks for side-loaded plugin jars. It only reads files ending in
+// .jar from this folder - a source folder dropped in there is ignored.
+def sideloadDir = new File(System.getProperty('user.home'), '.runelite/sideloaded-plugins')
+
+tasks.register('installPlugin', Copy) {
+	group = 'runelite'
+	description = 'Builds the jar and installs it into ~/.runelite/sideloaded-plugins'
+
+	from tasks.named('jar')
+	into sideloadDir
+
+	doFirst {
+		sideloadDir.mkdirs()
+		// Remove older builds of this plugin so two versions can never load at once.
+		sideloadDir.listFiles()?.each { file ->
+			if (file.isFile() && file.name.startsWith('wilderness-boss-helper') && file.name.endsWith('.jar')) {
+				file.delete()
+			}
 		}
 	}
 
-	exclude 'META-INF/INDEX.LIST'
-	exclude 'META-INF/*.SF'
-	exclude 'META-INF/*.DSA'
-	exclude 'META-INF/*.RSA'
-	exclude '**/module-info.class'
-
-	group = BasePlugin.BUILD_GROUP
-	archiveClassifier.set('shadow')
-	archiveFileName.set("${rootProject.name}-${project.version}-all.jar")
+	doLast {
+		println ''
+		println 'Installed into ' + sideloadDir
+		println 'Restart RuneLite with --developer-mode in the launcher\'s Client arguments'
+		println '(and without --safe-mode, which disables every non-core plugin).'
+	}
 }
